@@ -1,8 +1,9 @@
-import { parseRdfTurtle } from "./read-rdf-turtle.mjs";
+import { inspectRdfTurtle, parseRdfTurtle } from "./read-rdf-turtle.mjs";
 import {
   decodeUtf8Source, defineSourceCodec, encodeUtf8Source,
 } from "@red-cup-engineering/typed-content/source-codec";
 
+const MAX_SOURCE_BYTES = 1048576;
 const MAX_TRIPLES = 32768;
 const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
 const RDF_LANGUAGE_STRING = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString";
@@ -31,6 +32,15 @@ function localBlankNodes() {
 /** Parse one Turtle source using its base directives and preserve RDF term types. */
 export function readTurtleDocument(text) {
   return parseRdfTurtle(scalarText(text));
+}
+
+/** Inspect an admitted Turtle source and map emitted triples to top-level
+ * statement ranges using UTF-16 offsets into the supplied source text. */
+export function inspectTurtleDocument(text) {
+  const source = scalarText(text);
+  if (source.length > MAX_SOURCE_BYTES || encodeUtf8Source(source).byteLength > MAX_SOURCE_BYTES)
+    throw new RangeError("Turtle source exceeds the native byte limit");
+  return inspectRdfTurtle(source);
 }
 
 function writeTerm(term, position, blank) {
@@ -73,7 +83,7 @@ export function writeTurtleDocument(triples) {
 }
 
 export const turtleSourceCodec = defineSourceCodec({
-  id: "turtle.rdf-triples/v1", mediaType: "text/turtle", maxBytes: 1048576, valueIdentity: "exact",
+  id: "turtle.rdf-triples/v1", mediaType: "text/turtle", maxBytes: MAX_SOURCE_BYTES, valueIdentity: "exact",
   decode: bytes => readTurtleDocument(decodeUtf8Source(bytes)),
   encode: triples => encodeUtf8Source(writeTurtleDocument(triples)),
 });

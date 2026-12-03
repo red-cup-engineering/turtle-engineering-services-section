@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { readTurtleDocument, writeTurtleDocument } from "@red-cup-engineering/turtle-engineering-services-section/source-codec";
+import { inspectTurtleDocument, readTurtleDocument, writeTurtleDocument } from "@red-cup-engineering/turtle-engineering-services-section/source-codec";
 
 test("expand declarations, nested lists and property lists in source order", () => {
   const source = '@base <https://Example.org/a/b> . @prefix : <../vocab#> . <#s> :p ([ a :Item ] ("Hi"@EN)) .';
@@ -52,4 +52,21 @@ test("W3C Turtle 1.1 syntax and graph fixtures", { skip: !(fixtures && canonical
       assert.equal(await canonicalizeNQuads(writeTurtleDocument(triples), opts), await canonicalizeNQuads(expected, opts), input);
     }
   }
+});
+
+test("maps expanded triples to original statement ranges across directive changes", () => {
+  const first = ':s :p :one\\#two; :q ("🌱") .';
+  const second = ':s :p # inside\r\n :o .';
+  const source = '\uFEFF# lead\r\nPREFIX : <urn:first:>\r\n' + first +
+    '\r\nBASE <https://example.test/source/>\r\nPREFIX : <next/>\r\n' + second + ' # trailing';
+  const { triples, statements, prefixes, base } = inspectTurtleDocument(source);
+  assert.deepEqual(triples, readTurtleDocument(source));
+  assert.deepEqual(statements.map(({ start, end, firstTriple, tripleCount, hasComment }) =>
+    [source.slice(start, end), firstTriple, tripleCount, hasComment]), [
+    [first, 0, 4, false], [second, 4, 1, true],
+  ]);
+  assert.deepEqual(prefixes, { "": "https://example.test/source/next/" });
+  assert.equal(base, "https://example.test/source/");
+  assert.equal(triples[0].o.value, "urn:first:one#two");
+  assert.throws(() => inspectTurtleDocument("🌱".repeat(262145)), /byte limit/u);
 });

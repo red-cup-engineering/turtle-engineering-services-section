@@ -58,9 +58,11 @@ function resolveIri(reference, base) {
 }
 
 class Parser {
-  constructor(text) {
+  constructor(text, statements) {
     this.text = text;
-    this.offset = 0;
+    this.offset = text.startsWith("\uFEFF") ? 1 : 0;
+    this.statements = statements;
+    this.hasComment = false;
     this.base = undefined;
     this.prefixes = new Map();
     this.triples = [];
@@ -81,7 +83,8 @@ class Parser {
   }
 
   space() {
-    this.match(white);
+    const whitespace = this.match(white);
+    if (this.statements && whitespace?.[0].includes("#")) this.hasComment = true;
   }
 
   take(value) {
@@ -269,15 +272,29 @@ class Parser {
   read() {
     while (this.peek() !== undefined) {
       if (this.directive()) continue;
+      const start = this.offset;
+      const firstTriple = this.triples.length;
+      this.hasComment = false;
       const hasPropertyList = this.peek() === "[" && !/\[[ \t\r\n]*(?:#[^\r\n]*[\r\n][ \t\r\n]*)*\]/uy.test(this.text.slice(this.offset));
       const subject = this.term();
       if (!hasPropertyList || this.peek() !== ".") this.predicates(subject);
       this.require(".");
+      this.statements?.push({
+        start, end: this.offset, firstTriple, tripleCount: this.triples.length - firstTriple,
+        hasComment: this.hasComment,
+      });
     }
     return this.triples;
   }
 }
 
 export function parseRdfTurtle(source) {
-  return new Parser(source.replace(/^\uFEFF/u, "")).read();
+  return new Parser(source).read();
+}
+
+export function inspectRdfTurtle(source) {
+  const statements = [];
+  const parser = new Parser(source, statements);
+  const triples = parser.read();
+  return { triples, statements, prefixes: Object.fromEntries(parser.prefixes), base: parser.base };
 }
