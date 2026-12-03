@@ -1,6 +1,6 @@
 {
   "name": "@red-cup-engineering/turtle-engineering-services-section",
-  "version": "0.2.4-dev.1",
+  "version": "0.2.4-dev.2",
   "type": "module",
   "description": "Proof-path section for Turtle RDF serialization.",
   "repository": {
