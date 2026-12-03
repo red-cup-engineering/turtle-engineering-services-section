@@ -1,6 +1,6 @@
 {
   "name": "@red-cup-engineering/turtle-engineering-services-section",
-  "version": "0.2.4-dev.0",
+  "version": "0.2.4-dev.1",
   "type": "module",
   "description": "Proof-path section for Turtle RDF serialization.",
   "repository": {
@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@red-cup-engineering/datom-engineering-services-section": "^0.1.4",
-    "n3": "2.13.12",
     "@red-cup-engineering/typed-content": "0.1.0-dev.0 || 0.1.0 || 0.1.1-dev.0"
   },
   "private": false,

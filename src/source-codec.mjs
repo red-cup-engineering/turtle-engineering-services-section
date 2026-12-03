@@ -1,4 +1,4 @@
-import { DataFactory, Parser, Writer } from "n3";
+import { parseRdfTurtle } from "./read-rdf-turtle.mjs";
 import {
   decodeUtf8Source, defineSourceCodec, encodeUtf8Source,
 } from "@red-cup-engineering/typed-content/source-codec";
@@ -28,35 +28,9 @@ function localBlankNodes() {
   };
 }
 
-function readTerm(term, blank) {
-  switch (term.termType) {
-    case "NamedNode": return { kind: "iri", value: absoluteIri(term.value) };
-    case "BlankNode": return { kind: "blank", value: blank(term.value) };
-    case "Literal": {
-      const value = scalarText(term.value);
-      if (term.direction) throw new TypeError("Turtle source uses RDF 1.1 literals");
-      if (term.language) return { kind: "literal", value, language: term.language.toLowerCase() };
-      const datatype = absoluteIri(term.datatype.value);
-      return datatype === XSD_STRING ? { kind: "literal", value } : { kind: "literal", value, datatype };
-    }
-    default: throw new TypeError(`Turtle source uses RDF 1.1 terms: ${term.termType}`);
-  }
-}
-
-/** Parse one Turtle source using its own base directives and preserve RDF term types. */
+/** Parse one Turtle source using its base directives and preserve RDF term types. */
 export function readTurtleDocument(text) {
-  let count = 0;
-  const factory = {
-    ...DataFactory,
-    quad(...args) {
-      if (++count > MAX_TRIPLES) throw new RangeError(`Turtle exceeds ${MAX_TRIPLES} triples`);
-      return DataFactory.quad(...args);
-    },
-  };
-  const parser = new Parser({ format: "Turtle", blankNodePrefix: "source_", version: "1.1", factory });
-  const blank = localBlankNodes();
-  return parser.parse(scalarText(text).replace(/^\uFEFF/u, "")).map(({ subject, predicate, object }) =>
-    ({ s: readTerm(subject, blank), p: readTerm(predicate, blank), o: readTerm(object, blank) }));
+  return parseRdfTurtle(scalarText(text));
 }
 
 function writeTerm(term, position, blank) {
@@ -66,17 +40,22 @@ function writeTerm(term, position, blank) {
   if (Object.keys(term).some(key => !allowed.includes(key)))
     throw new TypeError(`unexpected RDF term field at ${position}`);
   const value = scalarText(term.value);
-  if (term.kind === "iri") return DataFactory.namedNode(absoluteIri(value));
-  if (term.kind === "blank" && position !== "predicate" && value) return DataFactory.blankNode(blank(value));
+  if (term.kind === "iri") return "<" + absoluteIri(value) + ">";
+  if (term.kind === "blank" && position !== "predicate" && value) return "_:" + blank(value);
   if (term.kind !== "literal" || position !== "object") throw new TypeError(`invalid RDF ${position}`);
+  const escaped = value.replace(/[\u0000-\u001F\u007F"\\]/gu, char => {
+    if (char === "\u007F") return "\\u007F";
+    return JSON.stringify(char).slice(1, -1).replace(/u[0-9a-f]{4}$/u, code => "u" + code.slice(1).toUpperCase());
+  });
+  const quoted = '"' + escaped + '"';
   const { language, datatype } = term;
   if (language !== undefined) {
     if (datatype !== undefined || typeof language !== "string" || !LANGUAGE.test(language))
       throw new TypeError("RDF literal language requires a language tag");
-    return DataFactory.literal(value, language.toLowerCase());
+    return quoted + "@" + language.toLowerCase();
   }
   if (datatype === RDF_LANGUAGE_STRING) throw new TypeError("RDF langString requires a language tag");
-  return datatype === undefined ? DataFactory.literal(value) : DataFactory.literal(value, DataFactory.namedNode(absoluteIri(datatype)));
+  return datatype === undefined || datatype === XSD_STRING ? quoted : quoted + "^^<" + absoluteIri(datatype) + ">";
 }
 
 /** Emit legal Turtle statements with local blank labels and no external base. */
@@ -84,14 +63,13 @@ export function writeTurtleDocument(triples) {
   if (!Array.isArray(triples)) throw new TypeError("Turtle requires an array of RDF triples");
   if (triples.length > MAX_TRIPLES) throw new RangeError(`Turtle exceeds ${MAX_TRIPLES} triples`);
   const blank = localBlankNodes();
-  const quads = triples.map(triple => {
+  return triples.map(triple => {
     if (!triple || Object.getPrototypeOf(triple) !== Object.prototype ||
         Object.keys(triple).length !== 3 || !["s", "p", "o"].every(key => Object.hasOwn(triple, key)))
       throw new TypeError("Turtle triple requires s, p and o");
-    return DataFactory.quad(writeTerm(triple.s, "subject", blank), writeTerm(triple.p, "predicate", blank),
-      writeTerm(triple.o, "object", blank));
-  });
-  return new Writer({ format: "N-Triples" }).quadsToString(quads);
+    return [writeTerm(triple.s, "subject", blank), writeTerm(triple.p, "predicate", blank),
+      writeTerm(triple.o, "object", blank)].join(" ") + " .\n";
+  }).join("");
 }
 
 export const turtleSourceCodec = defineSourceCodec({
